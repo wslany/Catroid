@@ -20,7 +20,7 @@ jobs:
   report:
     runs-on: ubuntu-latest
     steps:
-      - uses: dorny/test-reporter@v2
+      - uses: dorny/test-reporter@v3
         with:
           artifact: /^(.*)-test-report-xml$/    # artifact name: <job>-test-report-xml, from main.yml and emulated_tests.yml
           name: JUnit $1                    # Name of the check run which will be created, e.g. "JUnit rtl-tests"
