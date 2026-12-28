@@ -1,68 +1,22 @@
-name: Catroid Main Workflow
+---
+name: CATROID-1742 proof
 
 on:
   push:
     branches:
-      - "main"
-      - "develop"
-  pull_request:
-  schedule:
-    - cron: "0 0 * * *" # Run daily at midnight
-  workflow_dispatch:
-    inputs:
-      WEB_TEST_URL:
-        description: "When set, all the archived APKs will point to this Catrobat web server, useful for testing web changes. E.g https://share.catrobat.org"
-        required: false
-        type: string
-        default: ""
-      BUILD_ALL_FLAVOURS:
-        description: "When selected all flavours are built and archived as artifacts that can be installed alongside other versions of the same APKs"
-        required: false
-        type: boolean
-        default: false
+      - "CATROID-1742-proof"
 
 env:
-  # Java version for the JDK setup
   JAVA_VERSION: 21
 
 jobs:
-
   repo-check:
-    if: ${{ github.repository == 'Catrobat/Catroid' }}
-    # set --env GITHUB_REPOSITORY=Catrobat/Catroid for local runs in act since env.ACT is not accessible here
+    if: ${{ github.repository == 'wslany/Catroid' }}
+    # set --env GITHUB_REPOSITORY=wslany/Catroid for local runs in act since env.ACT is not accessible here
     name: Repo Check
     runs-on: ubuntu-latest
     steps:
       - run: echo "This workflow was triggered in the ${{ github.repository }} repo!"
-
-  build:
-    needs: repo-check
-    name: Build APK
-    runs-on: ubuntu-latest
-    env:
-      WEB_TEST_URL: ${{ inputs.WEB_TEST_URL != '' && format('-PwebTestUrl=''{0}''', inputs.WEB_TEST_URL) || '' }}
-      ALL_FLAVOURS_PARAMETERS: ${{ inputs.BUILD_ALL_FLAVOURS && 'assembleCreateAtSchoolDebug assembleLunaAndCatDebug assemblePhiroDebug assembleEmbroideryDesignerDebug assemblePocketCodeBetaDebug assembleMindstormsDebug' || '' }}
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup JDK ${{ env.JAVA_VERSION }}
-        uses: actions/setup-java@v4
-        with:
-          distribution: "temurin"
-          java-version: ${{ env.JAVA_VERSION }}
-          # No "cache: gradle" here: it stops setup-gradle from restoring its own cache.
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Set up Android SDK
-        if: ${{ env.ACT }} # Only run on local act setups, as GitHub Actions provides the Android SDK on Ubuntu
-        uses: android-actions/setup-android@v2
-
-      - name: Build APK
-        run: ./gradlew ${{ env.WEB_TEST_URL }} -Pindependent='#${{ github.run_number }} ${{ github.ref_name }}' assembleCatroidDebug ${{ env.ALL_FLAVOURS_PARAMETERS }}
-
 
   unit-tests:
     needs: repo-check
@@ -106,7 +60,7 @@ jobs:
       # The key changes only with the set of jars, so that develop saves them (about 500 MB) once and pull requests never do.
       - name: List Robolectric's Android jars
         id: android-jars
-        if: github.ref == 'refs/heads/develop'
+        if: github.ref == 'refs/heads/CATROID-1742-proof'
         run: |
           jars="$(find ~/.m2/repository/org/robolectric/android-all-instrumented -name '*.jar' -printf '%f\n' | sort)"
           echo "$jars"
@@ -137,28 +91,19 @@ jobs:
           path: |
             catroid/build/reports/tests/testCatroidDebugUnitTest
 
-  script-tests:
+  control:
     needs: repo-check
-    name: Script Tests
+    name: Control without cache
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+    permissions:
+      contents: read
+      pull-requests: write
+      repository-projects: write
+      checks: write
+    env:
+      WEB_TEST_URL: ${{ inputs.WEB_TEST_URL != '' && format('-PwebTestUrl=''{0}''', inputs.WEB_TEST_URL) || '' }}
+      ALL_FLAVOURS_PARAMETERS: ${{ inputs.BUILD_ALL_FLAVOURS && 'assembleCreateAtSchoolDebug assembleLunaAndCatDebug assemblePhiroDebug assembleEmbroideryDesignerDebug assemblePocketCodeBetaDebug assembleMindstormsDebug' || '' }}
 
-      - name: Run the tests of the scripts in .github/scripts
-        run: python3 -m unittest discover --start-directory .github/scripts --verbose
-
-  code-analysis:
-    needs: repo-check
-    name: Code Analysis
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        tool:
-          - { name: "pmd", sarif: false }
-          - { name: "checkstyle", sarif: true }
-          - { name: "detekt", sarif: true }
-          - { name: "lint", sarif: true }
     steps:
       - uses: actions/checkout@v4
 
@@ -172,58 +117,26 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Run ${{ matrix.tool.name }} Analysis
+      - name: Block repo1.maven.org
         run: |
-          case ${{ matrix.tool.name }} in
-            "pmd") ./gradlew pmd ;;
-            "checkstyle") ./gradlew checkstyle ;;
-            "detekt") ./gradlew detekt ;;
-            "lint") ./gradlew lintCatroidDebug ;;
-          esac
+          echo "127.0.0.1 repo1.maven.org" | sudo tee -a /etc/hosts
+          ! curl -sS --max-time 10 https://repo1.maven.org/maven2/ -o /dev/null
 
-      - name: Upload ${{ matrix.tool.name }} SARIF Report
-        uses: github/codeql-action/upload-sarif@v3
-        if: ${{ matrix.tool.sarif && (success() || failure()) }}
-        with:
-          sarif_file: catroid/build/reports/${{ matrix.tool.name }}.sarif
-          category: ${{ matrix.tool.name }}
+      - name: Run Unit Tests
+        run: ./gradlew -PenableCoverage jacocoTestCatroidDebugUnitTestReport --full-stacktrace
 
-      - name: Upload ${{ matrix.tool.name }} HTML Report
+      - name: Upload Unit Test Reports XML
         uses: actions/upload-artifact@v4
         if: success() || failure()
         with:
-          name: ${{ matrix.tool.name }}-report
+          name: control-xml
+          path: catroid/build/test-results/**/*TEST*.xml
+          reporter: java-junit
+
+      - name: Upload Unit Test Reports
+        uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: control-report
           path: |
-            catroid/build/reports/html/${{ matrix.tool.name }}.html
-
-  instrumented-unit-tests:
-    needs: repo-check
-    name: Instrumented Unit Tests
-    uses: ./.github/workflows/emulated_tests.yml
-    with:
-      gradle-test-config: org.catrobat.catroid.testsuites.LocalHeadlessTestSuite
-      calling-job: instrumented-unit-tests
-
-  testrunner-tests:
-    needs: repo-check
-    name: Testrunner Tests
-    uses: ./.github/workflows/emulated_tests.yml
-    with:
-      gradle-test-config: org.catrobat.catroid.catrobattestrunner.CatrobatTestRunner
-      calling-job: testrunner-tests
-
-  quarantined-tests:
-    needs: repo-check
-    name: Quarantined Tests
-    uses: ./.github/workflows/emulated_tests.yml
-    with:
-      gradle-test-config: org.catrobat.catroid.testsuites.UiEspressoQuarantineTestSuite
-      calling-job: quarantined-tests
-
-  rtl-tests:
-    needs: repo-check
-    name: RTL Tests
-    uses: ./.github/workflows/emulated_tests.yml
-    with:
-      gradle-test-config: org.catrobat.catroid.testsuites.UiEspressoRtlTestSuite
-      calling-job: rtl-tests
+            catroid/build/reports/tests/testCatroidDebugUnitTest
